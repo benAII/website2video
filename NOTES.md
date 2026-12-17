@@ -49,6 +49,16 @@ Linear 的 favicon 抓不到时 fallback 到 og:image（1200×630），渲染成
 SQLite 文件 → "database is locked"。连接改挂 `globalThis`。另外 `node-sqlite3-wasm`
 用旁路 `.lock` 文件做互斥，进程被强杀会残留死锁，`getDb()` 检测到 locked 会自动清锁重连。
 
+**10. Playwright 基础镜像不带 `node_modules/.bin` 到 PATH。**
+`CMD ["sh","-c","next start"]` 直接报 `next: not found`，容器起来即退出。
+现在 `ENV PATH=/app/node_modules/.bin:$PATH` 并改用 `npx next start`。
+
+**11. 构建期的三个坑。**
+`next build` 的 "Collecting build traces" 会扫整个 `node_modules`（含 Playwright 浏览器），
+在这台机器的 Docker 卷上单项就吃掉十几分钟；不用 standalone 输出时该产物无用途，
+`experimental.outputFileTracing: false` 关掉。另外 `build.log` 若留在项目根目录会被
+`COPY . .` 带进镜像，且它的内容变化会让后续所有层缓存失效，必须写进 `.dockerignore`。
+
 ## 时间与成本
 
 **总耗时约 4 小时**，其中约 1.5 小时消耗在环境排障（见"已知限制"第 1 条）。
@@ -104,6 +114,23 @@ SQLite 文件 → "database is locked"。连接改挂 `globalThis`。另外 `nod
 
 `npm run verify -- <jobId>` 结果：**9/9 passed**（分辨率、时长、h264、音轨、
 封面尺寸、配文句数、配文长度 275 字符、3 个 hashtag、三张关键帧）。
+
+**生产镜像端到端（M4，`website2video:latest` 容器内提交 linear.app）**：
+
+| 阶段 | 耗时 |
+|---|---|
+| capture | 136.3s |
+| analyze | 11.2s |
+| script | 10.2s |
+| audio | 17.2s |
+| render | 134.4s |
+| package | 17.9s |
+| **总耗时** | **334s（5.6 分钟）** |
+
+`verify` 同样 **9/9 passed**（配文 279 字符）。产物：video 3.9MB / poster 171KB / caption 281B。
+
+capture 在镜像内是 136s、在验证容器里是 29.7s，差异来自 Playwright 首次冷启动
+与站点资源首次拉取；同一容器内第二次提交会明显更快。
 
 关键帧逐张目检，发现并修掉的问题：
 

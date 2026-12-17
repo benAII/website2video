@@ -20,6 +20,16 @@ docker build -t website2video:latest \
 构建期会额外做三件事：装 ffmpeg 与 Noto CJK 字体、预打包 Remotion 组合到
 `/app/.remotion-bundle`、预热 Remotion 的 headless shell，避免首个任务在运行时下载。
 
+**已实测**：基础镜像 3.32GB，成品镜像 6.54GB；首次构建约 25 分钟（含 `npm ci`
+与构建期 bundle），层缓存就绪后改动业务代码的增量构建只需 4 分钟左右。
+
+若 `mcr.microsoft.com` 直连困难，可先拉镜像源再打 tag，Dockerfile 无需改动：
+
+```bash
+docker pull m.daocloud.io/mcr.microsoft.com/playwright:v1.49.1-jammy
+docker tag m.daocloud.io/mcr.microsoft.com/playwright:v1.49.1-jammy mcr.microsoft.com/playwright:v1.49.1-jammy
+```
+
 ## 运行
 
 ```bash
@@ -67,6 +77,19 @@ docker exec website2video ls -la /data/<jobId>/out
 docker exec website2video npm run verify -- <jobId>
 ```
 
+也可以不经过浏览器直接跑一遍端到端（`<jobId>` 从输出里取）：
+
+```bash
+docker exec website2video node scripts/e2e.mjs https://linear.app http://127.0.0.1:3000
+docker exec website2video npx tsx scripts/verify.ts <jobId>
+```
+
+**已实测（本地生产镜像）**：linear.app 端到端 334s，`verify` 9/9 passed
+（1920×1080 / 24.00s / h264 / aac 音轨 / 封面 / 配文 279 字符 / 3 hashtag / 三张关键帧）。
+
+> 从宿主机用 `localhost:3000` 访问若超时，先用 `docker exec` 在容器内验证——
+> 某些机器的安全策略会拦截宿主到 Docker 端口转发的本地回环连接。
+
 ## 反向代理（可选）
 
 ```nginx
@@ -88,6 +111,6 @@ server {
 
 ## 待填
 
-- [ ] 部署主机 IP / 域名
+- [ ] 部署主机 IP / 域名（本地构建已验证，尚未上线到服务器）
 - [ ] 对外访问地址（填入 `.env` 的 `APP_BASE_URL`）
-- [ ] 上线后两个站点的实测耗时记录（补进 `NOTES.md`）
+- [ ] 上线后两个站点的实测耗时（本地镜像已测 linear.app 334s，补一个消费品牌站点）

@@ -30,8 +30,9 @@ RUN npm run build
 
 ENV NODE_ENV=production \
     DATA_DIR=/data \
-    PORT=3000
+    PORT=3000 \
+    PATH=/app/node_modules/.bin:$PATH
 
 EXPOSE 3000
 
-CMD ["sh", "-c", "next start -p ${PORT:-3000}"]
+CMD ["sh", "-c", "npx next start -p ${PORT:-3000}"]

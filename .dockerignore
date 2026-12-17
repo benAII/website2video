@@ -1,5 +1,7 @@
 node_modules
 .next
+.nextv
+.tools
 out
 .git
 data
@@ -7,6 +9,7 @@ data
 .env
 .env.local
 *.log
+build.log
 NOTES.md
 DEPLOY.md
 .claude
