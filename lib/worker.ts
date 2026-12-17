@@ -1,4 +1,5 @@
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
@@ -55,6 +56,15 @@ function fail(jobId: string, stage: string, message: string) {
   log({ jobId, stage: `${stage}.failed`, error: message.slice(0, 500) });
 }
 
+/**
+ * 渲染并发：实测同一容器里 concurrency 3 比 2 慢 34%（内存压力下互相拖累，
+ * 24s/720 帧从 461s 退化到 617s），所以默认保守取 2，只有小内存机器降到 1。
+ */
+function renderConcurrency(): number {
+  const gb = os.totalmem() / 1024 / 1024 / 1024;
+  return gb < 2.5 ? 1 : 2;
+}
+
 async function runOne({ jobId, url }: QueueTask): Promise<void> {
   const started = Date.now();
   const dir = path.join(dataDir(), jobId);
@@ -108,6 +118,7 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
         audioPath: audio.path,
         logoPath: profile.logoPath,
         outPath: videoPath,
+        concurrency: renderConcurrency(),
       });
     } catch (e) {
       // 渲染超时/失败：降并发重试一次（规格里的降级链）

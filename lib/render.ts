@@ -85,14 +85,38 @@ async function ensureAssetServer(): Promise<string> {
   return assetServerUrl;
 }
 
-/** 落盘绝对路径 → 素材服务 URL；越界或缺失返回 undefined。 */
+/** 落盘路径 → 素材服务 URL；越界或缺失返回 undefined。 */
 function toAssetUrl(p: string | undefined, base: string): string | undefined {
   if (!p) return undefined;
-  const abs = path.isAbsolute(p) ? p : path.resolve(process.cwd(), p);
+  // profile.json 里的路径可能来自另一个平台（Windows 反斜杠），先归一化分隔符
+  const normalized = p.split(/[\\/]+/).join(path.sep);
+  const abs = path.isAbsolute(normalized) ? normalized : path.resolve(process.cwd(), normalized);
   if (!fs.existsSync(abs)) return undefined;
   const rel = path.relative(path.resolve(dataDir()), abs);
   if (rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
   return `${base}/${rel.split(path.sep).join("/")}`;
+}
+
+/** 读 PNG 尺寸（只解析 IHDR），用于判断 logo 是否真的是 logo。 */
+function pngSize(absPath: string): { width: number; height: number } | null {
+  try {
+    const buf = fs.readFileSync(absPath).subarray(0, 24);
+    if (buf.length < 24 || buf.toString("ascii", 1, 4) !== "PNG") return null;
+    return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  } catch {
+    return null;
+  }
+}
+
+/** og:image 这类大图不适合当 logo（渲染成 120px 高会像一张缩略海报），退回文字标识。 */
+function usableLogo(p: string | undefined): boolean {
+  if (!p) return false;
+  const normalized = p.split(/[\\/]+/).join(path.sep);
+  const abs = path.isAbsolute(normalized) ? normalized : path.resolve(process.cwd(), normalized);
+  const size = pngSize(abs);
+  if (!size) return true; // 非 PNG（svg 等）交给浏览器
+  const ratio = size.width / size.height;
+  return size.width <= 512 && size.height <= 512 && ratio > 0.5 && ratio < 4;
 }
 
 // ---------- bundle（构建期一次，运行时复用） ----------
@@ -143,7 +167,7 @@ function buildInputProps(
     },
     script,
     audioSrc: toAssetUrl(audioPath, baseUrl),
-    logoSrc: toAssetUrl(logoPath ?? profile.logoPath, baseUrl),
+    logoSrc: usableLogo(logoPath ?? profile.logoPath) ? toAssetUrl(logoPath ?? profile.logoPath, baseUrl) : undefined,
     shotSize: { width: 3840, height: 2160 },
   };
 }

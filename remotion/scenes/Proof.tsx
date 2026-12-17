@@ -20,35 +20,42 @@ export function Proof({ theme, scene, shotSrc, iw, ih, durationInFrames, profile
 
   if (stat && numMatch) {
     return (
-      <AbsoluteFill style={{ backgroundColor: theme.colors.bg, padding: theme.safe.y, paddingLeft: theme.safe.x, paddingRight: theme.safe.x }}>
-        <AbsoluteFill style={{ justifyContent: "center" }}>
-          <div>
-            <div style={{ fontFamily: theme.fonts.body, fontSize: theme.type.label, color: theme.colors.accent, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 24 }}>
-              {scene.subline ?? profile.name}
-            </div>
-            <div
-              style={{
-                fontFamily: theme.fonts.heading,
-                fontSize: 220,
-                fontWeight: 700,
-                color: theme.colors.fg,
-                letterSpacing: "-0.03em",
-                lineHeight: 1,
-              }}
-            >
-              {countUp(numMatch[0], frame)}
-            </div>
-            <div style={{ marginTop: 32 }}>
-              <Headline theme={theme} text={scene.headline} size={64} />
-            </div>
-          </div>
-        </AbsoluteFill>
+      <AbsoluteFill style={{ backgroundColor: theme.colors.bg }}>
         {/* 背景装饰：accent 色柔光 */}
         <AbsoluteFill
           style={{
             background: `radial-gradient(1200px 800px at 75% 30%, ${rgba(theme.colors.accent, 0.12)} 0%, transparent 70%)`,
           }}
         />
+        <div
+          style={{
+            position: "absolute",
+            inset: 0,
+            display: "flex",
+            flexDirection: "column",
+            justifyContent: "center",
+            padding: `${theme.safe.y}px ${theme.safe.x}px`,
+          }}
+        >
+          <div style={{ fontFamily: theme.fonts.body, fontSize: theme.type.label, color: theme.colors.accent, letterSpacing: "0.14em", textTransform: "uppercase", marginBottom: 24 }}>
+            {scene.subline ?? profile.name}
+          </div>
+          <div
+            style={{
+              fontFamily: theme.fonts.heading,
+              fontSize: 220,
+              fontWeight: 700,
+              color: theme.colors.fg,
+              letterSpacing: "-0.03em",
+              lineHeight: 1,
+            }}
+          >
+            {countUp(numMatch[0], frame)}
+          </div>
+          <div style={{ marginTop: 32 }}>
+            <Headline theme={theme} text={scene.headline} size={64} />
+          </div>
+        </div>
       </AbsoluteFill>
     );
   }
@@ -93,18 +100,17 @@ export function Proof({ theme, scene, shotSrc, iw, ih, durationInFrames, profile
   );
 }
 
-/** 数字跃迁：数字部分按帧推进。 */
+/** 数字跃迁：从目标值 55% 起跳，避免场景首帧出现刺眼的 "0"。 */
 function countUp(stat: string, frame: number): string {
   const m = stat.match(/[\d,.]+/);
   if (!m) return stat;
   const target = parseFloat(m[0].replace(/,/g, ""));
   if (!isFinite(target)) return stat;
-  const progress = interpolate(frame, [4, 26], [0, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
-  const eased = 1 - Math.pow(1 - progress, 4);
+  const progress = interpolate(frame, [0, 24], [0.55, 1], { extrapolateLeft: "clamp", extrapolateRight: "clamp" });
+  const eased = 1 - Math.pow(1 - progress, 3);
   const current = target * eased;
   const decimals = m[0].includes(".") ? m[0].split(".")[1].length : 0;
-  const formatted = current.toLocaleString("en-US", { maximumFractionDigits: decimals, minimumFractionDigits: decimals });
-  return formatted;
+  return current.toLocaleString("en-US", { maximumFractionDigits: decimals, minimumFractionDigits: decimals });
 }
 
 /** 高亮框：框住 focus 点周围的 UI 元素，accent 色细描边 + 微光。 */

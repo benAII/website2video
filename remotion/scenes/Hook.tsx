@@ -14,13 +14,13 @@ export type SceneProps = {
   durationInFrames: number;
 };
 
-/** 标题入场（纯函数）：opacity + translateY(12px) + 轻微模糊，逐词错落。 */
+/** 标题入场（纯函数）：opacity + translateY(12px)，逐词错落。
+ *  刻意不用 filter: blur —— 每帧对文字做模糊会显著拖慢渲染。 */
 export function wordEntry(frame: number, delay: number, fps: number): React.CSSProperties {
   const t = spring({ frame: frame - delay, fps, config: { damping: 200, mass: 0.6 }, durationInFrames: 10 });
   return {
     opacity: t,
     transform: `translateY(${(1 - t) * 12}px)`,
-    filter: `blur(${(1 - t) * 4}px)`,
   };
 }
 
@@ -114,10 +114,10 @@ export function Hook({ theme, scene, shotSrc, iw, ih, durationInFrames }: SceneP
             progress={progress}
             radius={0}
           />
-          {/* 文字压截图：60% 黑渐变蒙版（自下而上加深） */}
+          {/* 用站点底色做渐变蒙版：深色站点压暗、浅色站点提亮，文字色已保证对比度 */}
           <AbsoluteFill
             style={{
-              background: `linear-gradient(180deg, ${rgba("#000000", 0.25)} 0%, ${rgba("#000000", 0.45)} 45%, ${rgba("#000000", 0.72)} 100%)`,
+              background: `linear-gradient(180deg, ${rgba(theme.colors.bg, 0.1)} 0%, ${rgba(theme.colors.bg, 0.3)} 40%, ${rgba(theme.colors.bg, 0.8)} 100%)`,
             }}
           />
         </>
@@ -135,7 +135,7 @@ export function Hook({ theme, scene, shotSrc, iw, ih, durationInFrames }: SceneP
                 fontSize: wordSize,
                 fontWeight: 700,
                 lineHeight: 1.12,
-                color: "#ffffff",
+                color: theme.colors.fg,
                 letterSpacing: "-0.02em",
                 ...wordEntry(frame, 4 + i * 2, fps),
               }}
@@ -146,7 +146,7 @@ export function Hook({ theme, scene, shotSrc, iw, ih, durationInFrames }: SceneP
         </div>
         {scene.subline ? (
           <div style={{ marginTop: 18 }}>
-            <Subline theme={theme} text={scene.subline} delay={10 + parts.length * 2} color={rgba("#ffffff", 0.78)} />
+            <Subline theme={theme} text={scene.subline} delay={10 + parts.length * 2} color={rgba(theme.colors.fg, 0.82)} />
           </div>
         ) : null}
       </AbsoluteFill>

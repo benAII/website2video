@@ -85,6 +85,7 @@ async function main() {
     audioPath: audio.path,
     logoPath: profile.logoPath,
     outPath: videoPath,
+    concurrency: Number(process.env.RENDER_CONCURRENCY || 2),
   });
 
   const posterPath = path.join(dir, "poster.png");

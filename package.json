@@ -6,7 +6,9 @@
     "dev": "next dev",
     "build": "next build",
     "start": "next start",
-    "pipeline": "tsx scripts/pipeline.ts"
+    "pipeline": "tsx scripts/pipeline.ts",
+    "bundle": "tsx scripts/bundle.ts",
+    "verify": "tsx scripts/verify.ts"
   },
   "dependencies": {
     "@fontsource/inter": "^5.3.2",
