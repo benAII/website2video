@@ -90,6 +90,29 @@ export const VideoScriptSchema = z.object({
 export type Palette = z.infer<typeof PaletteSchema>;
 export type Fonts = z.infer<typeof FontsSchema>;
 export type SiteProfile = z.infer<typeof SiteProfileSchema>;
+
+/**
+ * LLM 只负责判断类字段；确定性事实（url/palette/fonts/截图路径）
+ * 由 capture 侧提供、代码合并进完整 SiteProfile。
+ */
+export const SiteProfileCoreSchema = z.object({
+  name: z.string(),
+  tagline: z.string(),
+  description: z.string(),
+  /** "AI 笔记工具" / "DTC 护肤品牌" 之类的品类短语 */
+  category: z.string(),
+  /** 谁、什么场景、什么痛点 */
+  audience: z.string(),
+  /** 谁 + 得到什么 + 与替代方案的区别 */
+  valueProp: z.string(),
+  headings: z.array(z.string()).max(8),
+  benefits: z.array(z.string()).max(5),
+  /** 页面上真实存在的数字/客户/评分；没有就空数组，禁止编造 */
+  proofPoints: z.array(z.string()).max(4),
+  ctas: z.array(z.string()).max(4),
+});
+
+export type SiteProfileCore = z.infer<typeof SiteProfileCoreSchema>;
 export type Scene = z.infer<typeof SceneSchema>;
 export type VideoScript = z.infer<typeof VideoScriptSchema>;
 export type Tone = z.infer<typeof ToneEnum>;
