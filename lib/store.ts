@@ -26,17 +26,14 @@ export type JobRow = {
   timings_json: string | null;
 };
 
-let db: Database | null = null;
-
 function dbPath(): string {
   const dir = dataDir();
   fs.mkdirSync(dir, { recursive: true });
   return path.join(dir, "jobs.db");
 }
 
-export function getDb(): Database {
-  if (db) return db;
-  db = new Database(dbPath());
+function initSchema(db: Database): void {
+  db.exec(`PRAGMA busy_timeout = 5000;`);
   db.exec(`
     CREATE TABLE IF NOT EXISTS jobs (
       id TEXT PRIMARY KEY,
@@ -52,6 +49,37 @@ export function getDb(): Database {
     CREATE INDEX IF NOT EXISTS idx_jobs_url ON jobs(url);
     CREATE INDEX IF NOT EXISTS idx_jobs_created ON jobs(created_at DESC);
   `);
+}
+
+/**
+ * Next 会把每个 route 打成独立 bundle，模块作用域的单例不跨 route 共享，
+ * 多个 Database 实例同时打开同一文件会 "database is locked"。
+ * 因此把连接挂到 globalThis，全进程只开一个。
+ *
+ * node-sqlite3-wasm 用旁路 .lock 文件做互斥，进程被强杀时会残留，
+ * 残留锁会让后续启动永久失败，这里检测到就打掉重连一次。
+ */
+export function getDb(): Database {
+  const g = globalThis as unknown as { __w2vDb?: Database };
+  if (g.__w2vDb) return g.__w2vDb;
+
+  let db = new Database(dbPath());
+  try {
+    initSchema(db);
+  } catch (e) {
+    const locked = e instanceof Error && /locked/i.test(e.message);
+    if (!locked) throw e;
+    try {
+      db.close();
+    } catch {
+      // 关不掉也无所谓，下面重开
+    }
+    fs.rmSync(`${dbPath()}.lock`, { force: true });
+    log({ stage: "store.stale_lock_cleared" });
+    db = new Database(dbPath());
+    initSchema(db);
+  }
+  g.__w2vDb = db;
   return db;
 }
 

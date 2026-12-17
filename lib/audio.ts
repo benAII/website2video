@@ -7,18 +7,9 @@ import { log } from "./log";
 
 const execFileAsync = promisify(execFile);
 
-// ---------- 二进制解析：env 覆盖 → 本机 .tools → ffmpeg-static/ffprobe-static → 系统 PATH ----------
-
-function staticPath(mod: string, sub?: string): string | null {
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-var-requires
-    const resolved = require(mod);
-    const p = sub ? resolved?.[sub] : resolved;
-    return typeof p === "string" && fs.existsSync(p) ? p : null;
-  } catch {
-    return null;
-  }
-}
+// ---------- 二进制解析：env 覆盖 → 本机 .tools → 系统 PATH ----------
+// 刻意不用 require("ffmpeg-static") 这类动态解析：webpack 会为此报警告，
+// 且容器里本就用 apt 装的系统 ffmpeg。
 
 /** 本机开发用（scripts/setup-ffmpeg.mjs 下载到 .tools/），容器内走系统 ffmpeg。 */
 function localTool(name: string): string | null {
@@ -26,17 +17,17 @@ function localTool(name: string): string | null {
   return fs.existsSync(p) ? p : null;
 }
 
-function resolveBin(envValue: string | undefined, toolName: string, staticPath_: () => string | null): string {
+function resolveBin(envValue: string | undefined, toolName: string): string {
   if (envValue) return path.isAbsolute(envValue) ? envValue : path.resolve(process.cwd(), envValue);
-  return localTool(toolName) ?? staticPath_() ?? toolName;
+  return localTool(toolName) ?? toolName;
 }
 
 export function ffmpegBin(): string {
-  return resolveBin(process.env.FFMPEG_PATH, "ffmpeg", () => staticPath("ffmpeg-static"));
+  return resolveBin(process.env.FFMPEG_PATH, "ffmpeg");
 }
 
 export function ffprobeBin(): string {
-  return resolveBin(process.env.FFPROBE_PATH, "ffprobe", () => staticPath("ffprobe-static", "path"));
+  return resolveBin(process.env.FFPROBE_PATH, "ffprobe");
 }
 
 // ---------- 选曲 ----------

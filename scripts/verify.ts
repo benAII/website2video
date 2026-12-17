@@ -69,7 +69,7 @@ async function main() {
     const sentences = sentenceCount(text);
     const tags = (text.match(/#[\w\u4e00-\u9fa5]+/g) ?? []).length;
     add("配文 2–3 句", sentences >= 2 && sentences <= 3, `${sentences} 句`);
-    add("配文长度合理", chars >= 40 && chars <= 400, `${chars} 字符`);
+    add("配文长度合理", chars >= 40 && chars <= 320, `${chars} 字符`);
     add("含 2–3 个 hashtag", tags >= 2 && tags <= 3, `${tags} 个`);
   }
 

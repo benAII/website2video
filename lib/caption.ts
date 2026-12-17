@@ -16,7 +16,9 @@ export type Caption = z.infer<typeof CaptionSchema>;
 const SYSTEM = `你为一条刚生成的产品发布视频写社媒配文（X / LinkedIn / Product Hunt 通用）。
 
 硬约束：
-- 正文 2–3 句：第一句是价值钩子，第二句给具体证据（真实数字/客户/界面能力），第三句是 CTA + 域名。
+- 正文 2–3 句，总长不超过 280 个字符（X 的发布时间限制，超出会被截断）。
+- 第一句是价值钩子，第二句给具体证据（真实数字/客户/界面能力），第三句是 CTA + 域名。
+- 引用客户原话时只留最短的关键短语，不要整段引述。
 - 只使用给定画像里的信息，禁止编造数字、客户名或功能；没有证据就给能力描述，不要假造成果。
 - 语气跟随 tone，像一个懂产品的创始人写的，不是市场部套话。
 - 禁止 emoji、禁止"重磅发布/颠覆/革命性/🚀"这类空话、禁止连续感叹号。
@@ -52,7 +54,33 @@ function fallbackCaption(profile: SiteProfile): Caption {
 
 export function formatCaption(c: Caption): string {
   const tags = c.hashtags.map((t) => `#${t.replace(/^#/, "").toLowerCase()}`).join(" ");
-  return `${c.body.trim()}\n\n${tags}`;
+  return `${enforceLength(c.body)}\n\n${tags}`;
+}
+
+const MAX_BODY = 280;
+
+/** 模型偶尔写超长：按整句取舍，保留能放下的句子，绝不切断词。 */
+function enforceLength(body: string): string {
+  const flat = body.replace(/\s+/g, " ").trim();
+  if (flat.length <= MAX_BODY) return flat;
+
+  const sentences = flat.split(/(?<=[.!?。！？])\s+/).filter((s) => s.length > 0);
+  let out = "";
+  for (const s of sentences) {
+    const candidate = out ? `${out} ${s}` : s;
+    if (candidate.length <= MAX_BODY) {
+      out = candidate;
+      continue;
+    }
+    // 单句就超长：硬截到最后一个空格，补句号
+    if (!out) {
+      const cut = s.slice(0, MAX_BODY - 1);
+      const lastSpace = cut.lastIndexOf(" ");
+      out = `${(lastSpace > 80 ? cut.slice(0, lastSpace) : cut).trim()}.`;
+    }
+    break;
+  }
+  return out;
 }
 
 export async function buildCaption(

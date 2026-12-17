@@ -1,6 +1,8 @@
 node_modules/
 .tools/
 .next/
+.nextv/
+data/
 out/
 build/
 .remotion-bundle/

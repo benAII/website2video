@@ -18,6 +18,8 @@ const SYSTEM = `你是一条 24 秒产品发布视频的导演。基于站点画
 - 最后一镜必须是 cta：落在域名 + 一句行动号召。
 - 每镜只讲一件事，不要在一镜里堆多个卖点。
 - 共 4–6 镜，durationSec 取 20–30。
+- kind 只能是这五个值之一：hook、value、proof、feature、cta（不要自造 benefit/problem 这类词）。
+- visual 只能是这六个值之一：screenshot-zoom、screenshot-pan、type-only、ui-mock、logo-lockup、stat。
 - 文案必须复用站点自己的名词与动词，优先从 headings / ctas / benefits 里挑词，不要换成通用营销套话。
 - headline：≤ 6 个英文单词或 ≤ 12 个汉字，要短、要有信息量。
 - subline：可选，≤ 14 个英文单词，补充而非重复 headline。

@@ -38,6 +38,17 @@ Linear 的 favicon 抓不到时 fallback 到 og:image（1200×630），渲染成
 第一版标题入场带 `filter: blur()`，每帧对文字做一次模糊光栅化。去掉后
 同一容器里 24s/720 帧从 559s 降到 461s。
 
+**8. Playwright 1.49 默认用 headless shell。**
+`npx playwright install chromium` 只装完整 Chromium，不装 `chromium_headless_shell`，
+`chromium.launch()` 会抛 "Executable doesn't exist" 并被 capture 的 try/catch 静默降级——
+整条链路不报错，但成片没有任何截图（Hook 是一整屏纯色）。
+现在 launch 显式 `channel: "chromium"`，并在抓取降级时打结构化日志（`capture.degraded`）。
+
+**9. 每个 Next route 是独立 bundle。**
+`lib/store.ts` 的模块级单例不跨 route 共享，三个接口各自 `new Database()` 打开同一个
+SQLite 文件 → "database is locked"。连接改挂 `globalThis`。另外 `node-sqlite3-wasm`
+用旁路 `.lock` 文件做互斥，进程被强杀会残留死锁，`getDb()` 检测到 locked 会自动清锁重连。
+
 ## 时间与成本
 
 **总耗时约 4 小时**，其中约 1.5 小时消耗在环境排障（见"已知限制"第 1 条）。
@@ -78,6 +89,21 @@ Linear 的 favicon 抓不到时 fallback 到 og:image（1200×630），渲染成
 {"width":1920,"height":1080,"durationSec":24,
  "videoCodec":"h264","hasAudio":true,"audioCodec":"aac"}
 ```
+
+**端到端（M3，容器内 HTTP 提交 → 出片）**，`POST /api/jobs {url:"https://linear.app"}`：
+
+| 阶段 | 耗时 |
+|---|---|
+| capture（真实抓取，3 张截图 + logo） | 29.7s |
+| analyze（qwen3-vl-plus，带截图） | 9.6s |
+| script（qwen4-max） | 11.6s |
+| audio | 2.3s |
+| render（24s / 720 帧） | 135.4s |
+| package（封面 + 配文） | 17.5s |
+| **端到端总耗时** | **323s（5.4 分钟）** |
+
+`npm run verify -- <jobId>` 结果：**9/9 passed**（分辨率、时长、h264、音轨、
+封面尺寸、配文句数、配文长度 275 字符、3 个 hashtag、三张关键帧）。
 
 关键帧逐张目检，发现并修掉的问题：
 

@@ -114,10 +114,10 @@ export function Hook({ theme, scene, shotSrc, iw, ih, durationInFrames }: SceneP
             progress={progress}
             radius={0}
           />
-          {/* 用站点底色做渐变蒙版：深色站点压暗、浅色站点提亮，文字色已保证对比度 */}
+          {/* 上半部保留界面可信度，文字区压到接近实色，避免与站点原文标题抢读 */}
           <AbsoluteFill
             style={{
-              background: `linear-gradient(180deg, ${rgba(theme.colors.bg, 0.1)} 0%, ${rgba(theme.colors.bg, 0.3)} 40%, ${rgba(theme.colors.bg, 0.8)} 100%)`,
+              background: `linear-gradient(180deg, ${rgba(theme.colors.bg, 0.18)} 0%, ${rgba(theme.colors.bg, 0.4)} 42%, ${rgba(theme.colors.bg, 0.93)} 64%, ${rgba(theme.colors.bg, 0.97)} 100%)`,
             }}
           />
         </>

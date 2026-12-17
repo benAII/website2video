@@ -118,7 +118,12 @@ export async function captureSite(url: string, jobId: string): Promise<CaptureOu
 
   let browser: Browser | null = null;
   try {
-    browser = await chromium.launch({ args: ["--no-sandbox", "--disable-dev-shm-usage"] });
+    browser = await chromium.launch({
+      // 显式用完整 Chromium：Playwright 1.49 默认的 headless shell
+      // 在部分镜像里没被安装（只装了 chromium 时），会导致抓取静默降级
+      channel: "chromium",
+      args: ["--no-sandbox", "--disable-dev-shm-usage"],
+    });
     const context = await browser.newContext({
       viewport: { width: 1920, height: 1080 },
       deviceScaleFactor: 2,
