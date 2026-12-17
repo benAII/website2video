@@ -1,0 +1,12 @@
+node_modules
+.next
+out
+.git
+data
+.remotion-bundle
+.env
+.env.local
+*.log
+NOTES.md
+DEPLOY.md
+.claude
