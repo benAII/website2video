@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { bundle } from "@remotion/bundler";
 import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { dataDir } from "./env";
 import type { SiteProfile, VideoScript } from "./schemas";
 import { log } from "./log";
 import { ffprobeBin } from "./audio";
@@ -29,6 +30,69 @@ function browserExecutable(): string | undefined {
  */
 function chromeMode(): "chrome-for-testing" | "headless-shell" {
   return browserExecutable() ? "chrome-for-testing" : "headless-shell";
+}
+
+// ---------- 素材服务 ----------
+// Remotion 只接受 http(s) 资源，file:// 会被拒绝；这里起一个只读本地静态服务，
+// 把 data 目录下的截图/音频/logo 映射成 URL。
+
+let assetServerUrl: string | null = null;
+
+const MIME: Record<string, string> = {
+  ".png": "image/png",
+  ".jpg": "image/jpeg",
+  ".jpeg": "image/jpeg",
+  ".webp": "image/webp",
+  ".gif": "image/gif",
+  ".svg": "image/svg+xml",
+  ".wav": "audio/wav",
+  ".mp3": "audio/mpeg",
+  ".m4a": "audio/mp4",
+};
+
+async function ensureAssetServer(): Promise<string> {
+  if (assetServerUrl) return assetServerUrl;
+
+  const http = await import("node:http");
+  const root = path.resolve(dataDir());
+
+  const server = http.createServer((req, res) => {
+    const urlPath = decodeURIComponent((req.url ?? "/").split("?")[0]);
+    const filePath = path.resolve(path.join(root, urlPath));
+    if (!filePath.startsWith(root)) {
+      res.statusCode = 403;
+      res.end();
+      return;
+    }
+    fs.stat(filePath, (err, stat) => {
+      if (err || !stat.isFile()) {
+        res.statusCode = 404;
+        res.end();
+        return;
+      }
+      res.setHeader("Content-Type", MIME[path.extname(filePath).toLowerCase()] ?? "application/octet-stream");
+      res.setHeader("Content-Length", stat.size);
+      fs.createReadStream(filePath).pipe(res);
+    });
+  });
+
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  server.unref();
+  const addr = server.address();
+  const port = typeof addr === "object" && addr ? addr.port : 0;
+  assetServerUrl = `http://127.0.0.1:${port}`;
+  log({ stage: "render.asset_server", url: assetServerUrl });
+  return assetServerUrl;
+}
+
+/** 落盘绝对路径 → 素材服务 URL；越界或缺失返回 undefined。 */
+function toAssetUrl(p: string | undefined, base: string): string | undefined {
+  if (!p) return undefined;
+  const abs = path.isAbsolute(p) ? p : path.resolve(process.cwd(), p);
+  if (!fs.existsSync(abs)) return undefined;
+  const rel = path.relative(path.resolve(dataDir()), abs);
+  if (rel.startsWith("..") || path.isAbsolute(rel)) return undefined;
+  return `${base}/${rel.split(path.sep).join("/")}`;
 }
 
 // ---------- bundle（构建期一次，运行时复用） ----------
@@ -62,6 +126,7 @@ function toFileUrl(p?: string): string | undefined {
 function buildInputProps(
   profile: SiteProfile,
   script: VideoScript,
+  baseUrl: string,
   audioPath?: string,
   logoPath?: string
 ) {
@@ -69,14 +134,16 @@ function buildInputProps(
     profile: {
       ...profile,
       screenshots: {
-        hero: toFileUrl(profile.screenshots.hero) ?? "",
-        feature: toFileUrl(profile.screenshots.feature) ?? "",
-        cta: toFileUrl(profile.screenshots.cta) ?? "",
+        hero: toAssetUrl(profile.screenshots.hero, baseUrl) ?? "",
+        feature: toAssetUrl(profile.screenshots.feature, baseUrl) ?? "",
+        cta: toAssetUrl(profile.screenshots.cta, baseUrl) ?? "",
       },
+      logoPath: toAssetUrl(profile.logoPath, baseUrl),
+      heroImagePath: toAssetUrl(profile.heroImagePath, baseUrl),
     },
     script,
-    audioSrc: audioPath ? pathToFileURL(audioPath).href : undefined,
-    logoSrc: toFileUrl(logoPath),
+    audioSrc: toAssetUrl(audioPath, baseUrl),
+    logoSrc: toAssetUrl(logoPath ?? profile.logoPath, baseUrl),
     shotSize: { width: 3840, height: 2160 },
   };
 }
@@ -93,7 +160,8 @@ export async function renderVideo(opts: {
   concurrency?: number;
 }): Promise<string> {
   const bundlePath = await bundleOnce(opts.jobId);
-  const inputProps = buildInputProps(opts.profile, opts.script, opts.audioPath, opts.logoPath);
+  const baseUrl = await ensureAssetServer();
+  const inputProps = buildInputProps(opts.profile, opts.script, baseUrl, opts.audioPath, opts.logoPath);
   const started = Date.now();
 
   const composition = await selectComposition({
@@ -136,7 +204,8 @@ export async function renderPoster(opts: {
   outPath: string;
 }): Promise<string> {
   const bundlePath = await bundleOnce(opts.jobId);
-  const inputProps = buildInputProps(opts.profile, opts.script, opts.audioPath, opts.logoPath);
+  const baseUrl = await ensureAssetServer();
+  const inputProps = buildInputProps(opts.profile, opts.script, baseUrl, opts.audioPath, opts.logoPath);
   const composition = await selectComposition({
     serveUrl: bundlePath,
     id: "LaunchVideo",

@@ -117,3 +117,32 @@ export type Scene = z.infer<typeof SceneSchema>;
 export type VideoScript = z.infer<typeof VideoScriptSchema>;
 export type Tone = z.infer<typeof ToneEnum>;
 export type MusicMood = z.infer<typeof MusicMoodEnum>;
+
+/**
+ * LLM 侧分镜草稿：只给相对权重，不碰时间轴。
+ * 时间轴由程序按权重精确分配（保证首尾相接、总时长可控），
+ * 这样模型的时间感不会污染成片结构。
+ */
+export const SceneDraftSchema = z.object({
+  id: z.string(),
+  kind: SceneKindSchema,
+  visual: SceneVisualSchema,
+  /** ≤ 6 英文词 / ≤ 12 汉字，超限由程序截断到第一个从句 */
+  headline: z.string(),
+  /** ≤ 14 英文词 */
+  subline: z.string().optional(),
+  focus: z.object({ x: z.number(), y: z.number(), scale: z.number() }).optional(),
+  transition: SceneTransitionSchema,
+  /** 相对时长权重，程序据此分配秒数 */
+  weight: z.number().min(0.5).max(3),
+});
+
+export const ScriptDraftSchema = z.object({
+  durationSec: z.number().min(20).max(30),
+  tone: ToneEnum,
+  musicMood: MusicMoodEnum,
+  scenes: z.array(SceneDraftSchema).min(4).max(6),
+});
+
+export type SceneDraft = z.infer<typeof SceneDraftSchema>;
+export type ScriptDraft = z.infer<typeof ScriptDraftSchema>;

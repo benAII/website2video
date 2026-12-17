@@ -1,0 +1,175 @@
+import fs from "node:fs";
+import path from "node:path";
+import { execFile } from "node:child_process";
+import { promisify } from "node:util";
+import { dataDir, maxJobMinutes } from "./env";
+import { log } from "./log";
+import { captureSite } from "./capture";
+import { analyzeSite, writeProfile } from "./analyze";
+import { buildScript } from "./script";
+import { buildCaption } from "./caption";
+import { prepareAudio, ffmpegBin } from "./audio";
+import { renderVideo, renderPoster, probeVideo, assertVideoSpecs } from "./render";
+import { addTiming, pruneJobs, updateJob } from "./store";
+
+const execFileAsync = promisify(execFile);
+
+type QueueTask = { jobId: string; url: string };
+
+type QueueState = {
+  tasks: QueueTask[];
+  running: boolean;
+};
+
+/** 进程内单例队列：单并发、串行，避免同一容器里同时跑两个渲染把内存打爆。 */
+function queueState(): QueueState {
+  const g = globalThis as unknown as { __w2vQueue?: QueueState };
+  if (!g.__w2vQueue) g.__w2vQueue = { tasks: [], running: false };
+  return g.__w2vQueue;
+}
+
+export function enqueueJob(jobId: string, url: string): void {
+  const q = queueState();
+  q.tasks.push({ jobId, url });
+  if (!q.running) void drain();
+}
+
+async function drain(): Promise<void> {
+  const q = queueState();
+  if (q.running) return;
+  q.running = true;
+  try {
+    while (q.tasks.length > 0) {
+      const task = q.tasks.shift()!;
+      await runOne(task).catch((e) => {
+        log({ jobId: task.jobId, stage: "worker.crash", error: e instanceof Error ? e.message : String(e) });
+      });
+    }
+  } finally {
+    q.running = false;
+  }
+}
+
+function fail(jobId: string, stage: string, message: string) {
+  updateJob(jobId, { status: "failed", stage, error: message, progress: 0 });
+  log({ jobId, stage: `${stage}.failed`, error: message.slice(0, 500) });
+}
+
+async function runOne({ jobId, url }: QueueTask): Promise<void> {
+  const started = Date.now();
+  const dir = path.join(dataDir(), jobId);
+  const outDir = path.join(dir, "out");
+  fs.mkdirSync(outDir, { recursive: true });
+  const hardLimitMs = maxJobMinutes() * 60_000;
+
+  const checkpoint = (label: string) => {
+    const elapsed = Date.now() - started;
+    if (elapsed > hardLimitMs) throw new Error(`hard timeout at ${label} (${Math.round(elapsed / 1000)}s)`);
+  };
+
+  try {
+    // 1. capture
+    updateJob(jobId, { status: "capturing", stage: "capturing", progress: 8 });
+    const t1 = Date.now();
+    const capture = await captureSite(url, jobId);
+    addTiming(jobId, "capture", Date.now() - t1);
+    checkpoint("capture");
+
+    // 2. analyze
+    updateJob(jobId, { status: "analyzing", stage: "analyzing", progress: 25 });
+    const t2 = Date.now();
+    const profile = await analyzeSite(capture, jobId);
+    writeProfile(profile, dir);
+    addTiming(jobId, "analyze", Date.now() - t2);
+    checkpoint("analyze");
+
+    // 3. script
+    updateJob(jobId, { status: "scripting", stage: "scripting", progress: 38 });
+    const t3 = Date.now();
+    const { script } = await buildScript(profile, jobId);
+    fs.writeFileSync(path.join(dir, "script.json"), JSON.stringify(script, null, 2), "utf-8");
+    addTiming(jobId, "script", Date.now() - t3);
+    checkpoint("script");
+
+    // 4. audio + render
+    updateJob(jobId, { status: "rendering", stage: "rendering", progress: 45 });
+    const t4 = Date.now();
+    const audio = await prepareAudio(jobId, script.musicMood, script.durationSec, dir);
+    addTiming(jobId, "audio", Date.now() - t4);
+
+    const videoPath = path.join(outDir, "video.mp4");
+    const t5 = Date.now();
+    let attempted1080 = true;
+    try {
+      await renderVideo({
+        jobId,
+        profile,
+        script,
+        audioPath: audio.path,
+        logoPath: profile.logoPath,
+        outPath: videoPath,
+      });
+    } catch (e) {
+      // 渲染超时/失败：降并发重试一次（规格里的降级链）
+      log({ jobId, stage: "render.retry", error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
+      updateJob(jobId, { stage: "rendering", progress: 55 });
+      await renderVideo({
+        jobId,
+        profile,
+        script,
+        audioPath: audio.path,
+        logoPath: profile.logoPath,
+        outPath: videoPath,
+        concurrency: 1,
+      });
+      attempted1080 = true;
+    }
+    addTiming(jobId, "render", Date.now() - t5);
+    void attempted1080;
+    checkpoint("render");
+
+    // 5. 质量门禁：ffprobe 断言 + 关键帧
+    const t6 = Date.now();
+    const probe = await probeVideo(videoPath);
+    fs.writeFileSync(path.join(dir, "ffprobe.json"), JSON.stringify(probe, null, 2), "utf-8");
+    assertVideoSpecs(probe);
+
+    const framesDir = path.join(outDir, "frames");
+    fs.mkdirSync(framesDir, { recursive: true });
+    for (const pct of [10, 50, 90]) {
+      await execFileAsync(ffmpegBin(), [
+        "-y",
+        "-ss",
+        ((probe.durationSec * pct) / 100).toFixed(2),
+        "-i",
+        videoPath,
+        "-frames:v",
+        "1",
+        path.join(framesDir, `frame-${pct}.jpg`),
+      ]);
+    }
+
+    // 6. poster + caption
+    updateJob(jobId, { status: "packaging", stage: "packaging", progress: 88 });
+    const posterPath = path.join(outDir, "poster.png");
+    await renderPoster({
+      jobId,
+      profile,
+      script,
+      audioPath: audio.path,
+      logoPath: profile.logoPath,
+      outPath: posterPath,
+    });
+
+    const caption = await buildCaption(profile, { tone: script.tone, jobId });
+    fs.writeFileSync(path.join(outDir, "caption.txt"), caption.text, "utf-8");
+    addTiming(jobId, "package", Date.now() - t6);
+
+    updateJob(jobId, { status: "done", stage: "done", progress: 100, error: null });
+    log({ jobId, stage: "job.done", ms: Date.now() - started, duration: probe.durationSec });
+
+    pruneJobs(20);
+  } catch (e) {
+    fail(jobId, "failed", e instanceof Error ? e.message : String(e));
+  }
+}
