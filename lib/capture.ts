@@ -222,24 +222,62 @@ async function dismissCookieBanners(page: Page) {
     }
   }
   // 地区选择/订阅类弹窗（Shopify 站常见，如 "Where are we shipping to?"）：
-  // 点通用关闭按钮 + Escape，否则弹窗会被拍进截图并一直出现在成片里
-  const closeSels = [
-    'button[aria-label*="close" i]',
-    '[aria-label*="dismiss" i]',
-    '[class*="modal"] [class*="close" i]',
-    '[class*="popup"] [class*="close" i]',
-    '[class*="dialog"] [class*="close" i]',
-  ];
-  for (const sel of closeSels) {
-    try {
-      await page.locator(sel).first().click({ timeout: 800 });
-      await page.waitForTimeout(300);
-    } catch {
-      // 没有匹配的关闭按钮就试下一个
+  // 关闭按钮往往是纯图标（无 aria-label/class 关键词），文本匹配不到——
+  // 改按结构定位：弹窗容器右上角最近的按钮；仍可见就 CSS 隐藏，保证截图干净
+  await dismissOverlays(page);
+  await page.waitForTimeout(300);
+}
+
+async function dismissOverlays(page: Page) {
+  const targets = (await page.evaluate(`(function(){
+    var sels = ['[role="dialog"]', '[class*="modal"]', '[class*="popup"]', '[class*="overlay"]', 'dialog'];
+    var out = [];
+    for (var i = 0; i < sels.length; i++) {
+      var els = document.querySelectorAll(sels[i]);
+      for (var j = 0; j < els.length; j++) {
+        var box = els[j].getBoundingClientRect();
+        if (box.width < 120 || box.height < 80) continue;
+        var cs = getComputedStyle(els[j]);
+        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
+        out.push({ left: box.left, top: box.top, width: box.width, height: box.height });
+      }
+    }
+    return out;
+  })()`)) as Array<{ left: number; top: number; width: number; height: number }>;
+
+  for (const box of targets) {
+    // 点该容器右上角最近的按钮（× 关闭钮的位置特征）
+    const btn = (await page.evaluate(`(function(box){
+      var hosts = document.elementsFromPoint(box.left + box.width - 20, box.top + 20);
+      for (var i = 0; i < hosts.length; i++) {
+        var el = hosts[i].closest ? hosts[i].closest('button, [role="button"], a') : null;
+        if (el) {
+          var r = el.getBoundingClientRect();
+          if (r.width > 8 && r.height > 8) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+        }
+      }
+      return null;
+    })(${JSON.stringify(box)})`)) as { x: number; y: number } | null;
+    if (btn) {
+      await page.mouse.click(btn.x, btn.y).catch(() => {});
+      await page.waitForTimeout(350);
     }
   }
+
   await page.keyboard.press("Escape").catch(() => {});
-  await page.waitForTimeout(300);
+
+  // 仍可见的弹窗直接隐藏（不同站点行为差异太大，截图卫生优先于交互语义）
+  await page.evaluate(`(function(){
+    var sels = ['[role="dialog"]', '[class*="modal"]', '[class*="popup"]', '[class*="overlay"]', 'dialog'];
+    for (var i = 0; i < sels.length; i++) {
+      var els = document.querySelectorAll(sels[i]);
+      for (var j = 0; j < els.length; j++) {
+        var box = els[j].getBoundingClientRect();
+        if (box.width < 120 || box.height < 80) continue;
+        els[j].style.display = 'none';
+      }
+    }
+  })()`);
 }
 
 /**
