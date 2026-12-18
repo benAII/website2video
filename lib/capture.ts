@@ -161,7 +161,7 @@ export async function captureSite(url: string, jobId: string): Promise<CaptureOu
       screenshots: { hero: "", feature: "", cta: "" },
       degraded: false,
     };
-    await takeShots(page, shotsDir, raw);
+    await takeShots(page, shotsDir, raw, jobId);
     raw.finalUrl = page.url();
     raw.palette = await extractPalette(page);
     raw.fonts = await extractFonts(page);
@@ -260,10 +260,38 @@ async function extractPageData(page: Page, url: string) {
   };
 }
 
-async function takeShots(page: Page, shotsDir: string, raw: { screenshots: { hero: string; feature: string; cta: string } }) {
+async function takeShots(
+  page: Page,
+  shotsDir: string,
+  raw: { screenshots: { hero: string; feature: string; cta: string } },
+  jobId?: string
+) {
   const shot = async (name: "hero" | "feature" | "cta") => {
     const p = path.join(shotsDir, `${name}.png`);
-    await page.screenshot({ path: p, type: "png" });
+    try {
+      await page.screenshot({ path: p, type: "png", timeout: 45_000 });
+    } catch (first) {
+      // 重页面（Shopify 等）4K 光栅化在负载高的机器上会超时：
+      // 关动画/隐藏光标再试一次；仍失败就放弃这一张，其余镜头与提取数据保留，
+      // 场景层会回退到任何可用截图或 type-only 版式，不再整单降级
+      try {
+        await page.screenshot({
+          path: p,
+          type: "png",
+          timeout: 45_000,
+          animations: "disabled",
+          caret: "hide",
+        });
+      } catch (second) {
+        log({
+          jobId,
+          stage: "capture.shot_failed",
+          name,
+          error: (second instanceof Error ? second.message : String(second)).slice(0, 200),
+        });
+        return;
+      }
+    }
     raw.screenshots[name] = p;
   };
 

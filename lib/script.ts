@@ -218,13 +218,20 @@ function limitTransitions(scenes: SceneDraft[]): SceneDraft[] {
 
 // ---------- 归一化 ----------
 
+/** 裸域名/URL（可带路径）：CTA 场景里会与画面上的域名重复。 */
+const BARE_DOMAIN_RE = /^(https?:\/\/)?([\w-]+\.)+[a-z]{2,}(\/\S*)?$/i;
+
 export function normalizeScript(draft: ScriptDraft, profile: SiteProfile): VideoScript {
   let d: ScriptDraft = {
     ...draft,
     durationSec: Math.min(MAX_DURATION, Math.max(MIN_DURATION, Math.round(draft.durationSec || DEFAULT_DURATION))),
     scenes: draft.scenes.map((s) => ({
       ...s,
-      headline: clipHeadline(s.headline),
+      // LLM 偶发把 CTA headline 写成裸域名（域名在 Cta 场景已单独渲染一遍，会重复展示）
+      headline:
+        s.kind === "cta" && BARE_DOMAIN_RE.test(s.headline.trim())
+          ? clipHeadline(`Explore ${profile.name}`)
+          : clipHeadline(s.headline),
       subline: clipSubline(s.subline),
       weight: Math.min(3, Math.max(0.5, s.weight || 1)),
     })),
