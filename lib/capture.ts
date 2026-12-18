@@ -222,42 +222,65 @@ async function dismissCookieBanners(page: Page) {
     }
   }
   // 地区选择/订阅类弹窗（Shopify 站常见，如 "Where are we shipping to?"）：
-  // 关闭按钮往往是纯图标（无 aria-label/class 关键词），文本匹配不到——
-  // 改按结构定位：弹窗容器右上角最近的按钮；仍可见就 CSS 隐藏，保证截图干净
+  // 容器是 Tailwind 组件（类名不含 modal/dialog 关键词，关闭钮是纯图标），
+  // 按视觉特征定位：视口中心向上找"白底 + 中等尺寸"的定位面板 → 点其右上角
+  // 最近的按钮 → 仍可见则连同全屏遮罩一起 display:none，保证截图干净
   await dismissOverlays(page);
   await page.waitForTimeout(300);
 }
 
+/**
+ * 弹窗清除。注意 evaluate 一律用"赋值到 window 再取回"的两步式——
+ * 单步 IIFE 的返回值在部分执行环境下会丢失（2026-12-18 实测）。
+ */
 async function dismissOverlays(page: Page) {
-  const targets = (await page.evaluate(`(function(){
-    var sels = ['[role="dialog"]', '[class*="modal"]', '[class*="popup"]', '[class*="overlay"]', 'dialog'];
-    var out = [];
-    for (var i = 0; i < sels.length; i++) {
-      var els = document.querySelectorAll(sels[i]);
-      for (var j = 0; j < els.length; j++) {
-        var box = els[j].getBoundingClientRect();
-        if (box.width < 120 || box.height < 80) continue;
-        var cs = getComputedStyle(els[j]);
-        if (cs.display === 'none' || cs.visibility === 'hidden' || Number(cs.opacity) === 0) continue;
-        out.push({ left: box.left, top: box.top, width: box.width, height: box.height });
+  // 1) 视觉定位中央面板
+  await page.evaluate(`window.__w2vPanel = (function(){
+    function lum(c) { var m = c.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/); return m ? (0.2126*m[1] + 0.7152*m[2] + 0.0722*m[3]) / 255 : 0; }
+    var node = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    while (node && node !== document.body) {
+      var cs = getComputedStyle(node);
+      var box = node.getBoundingClientRect();
+      var white = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && lum(cs.backgroundColor) > 0.7;
+      var sized = box.width >= 150 && box.height >= 80 && box.width <= innerWidth * 0.8 && box.height <= innerHeight * 0.8;
+      if (white && sized) {
+        return { left: box.left, top: box.top, width: box.width, height: box.height, cls: String(node.className || '').slice(0, 100) };
       }
+      node = node.parentElement;
     }
-    return out;
-  })()`)) as Array<{ left: number; top: number; width: number; height: number }>;
+    return null;
+  })()`);
+  const panel = (await page.evaluate("window.__w2vPanel")) as
+    | { left: number; top: number; width: number; height: number }
+    | null;
 
-  for (const box of targets) {
-    // 点该容器右上角最近的按钮（× 关闭钮的位置特征）
-    const btn = (await page.evaluate(`(function(box){
-      var hosts = document.elementsFromPoint(box.left + box.width - 20, box.top + 20);
-      for (var i = 0; i < hosts.length; i++) {
-        var el = hosts[i].closest ? hosts[i].closest('button, [role="button"], a') : null;
-        if (el) {
-          var r = el.getBoundingClientRect();
-          if (r.width > 8 && r.height > 8) return { x: r.left + r.width / 2, y: r.top + r.height / 2 };
+  // 2) 点面板右上角最近的按钮（× 关闭钮的位置特征；文本匹配对图标钮无效）
+  if (panel) {
+    await page.evaluate(
+      `window.__w2vBtn = (function(box){
+        var host = document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2);
+        var panel = null, area = 0;
+        for (var n = host; n && n !== document.body; n = n.parentElement) {
+          var b = n.getBoundingClientRect();
+          if (Math.abs(b.left - box.left) < 2 && Math.abs(b.top - box.top) < 2 && b.width * b.height <= box.width * box.height + 4) { panel = n; area = b.width * b.height; break; }
         }
-      }
-      return null;
-    })(${JSON.stringify(box)})`)) as { x: number; y: number } | null;
+        if (!panel) return null;
+        var corner = { x: box.left + box.width, y: box.top };
+        var btns = panel.querySelectorAll('button, [role="button"], a');
+        var best = null, bestDist = Infinity;
+        for (var i = 0; i < btns.length; i++) {
+          var r = btns[i].getBoundingClientRect();
+          if (r.width < 8 || r.height < 8) continue;
+          var dx = r.left + r.width / 2 - corner.x, dy = r.top + r.height / 2 - corner.y;
+          var d = dx * dx + dy * dy;
+          if (d < bestDist) { bestDist = d; best = btns[i]; }
+        }
+        if (!best) return null;
+        var br = best.getBoundingClientRect();
+        return { x: br.left + br.width / 2, y: br.top + br.height / 2 };
+      })(${JSON.stringify(panel)})`
+    );
+    const btn = (await page.evaluate("window.__w2vBtn")) as { x: number; y: number } | null;
     if (btn) {
       await page.mouse.click(btn.x, btn.y).catch(() => {});
       await page.waitForTimeout(350);
@@ -266,18 +289,51 @@ async function dismissOverlays(page: Page) {
 
   await page.keyboard.press("Escape").catch(() => {});
 
-  // 仍可见的弹窗直接隐藏（不同站点行为差异太大，截图卫生优先于交互语义）
-  await page.evaluate(`(function(){
+  // 3) 仍可见的弹窗一律隐藏：中央面板（沿祖先找全屏 fixed 遮罩一起隐藏）+ 常见类名兜底
+  await page.evaluate(`window.__w2vHidden = (function(){
+    function lum(c) { var m = c.match(/rgba?\\((\\d+),\\s*(\\d+),\\s*(\\d+)/); return m ? (0.2126*m[1] + 0.7152*m[2] + 0.0722*m[3]) / 255 : 0; }
+    function isModalLike(el) {
+      var cs = getComputedStyle(el);
+      if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+      var box = el.getBoundingClientRect();
+      return box.width >= 150 && box.height >= 80;
+    }
+    var hidden = 0;
+    function hidePanelAndBackdrop(el) {
+      el.style.display = 'none';
+      hidden++;
+      var p = el.parentElement;
+      while (p && p !== document.body) {
+        var cs = getComputedStyle(p);
+        var box = p.getBoundingClientRect();
+        if ((cs.position === 'fixed' || cs.position === 'absolute') && box.width > innerWidth * 0.8 && box.height > innerHeight * 0.6) {
+          p.style.display = 'none';
+          hidden++;
+          break;
+        }
+        p = p.parentElement;
+      }
+    }
+    var node = document.elementFromPoint(innerWidth / 2, innerHeight / 2);
+    while (node && node !== document.body) {
+      var cs = getComputedStyle(node);
+      var box = node.getBoundingClientRect();
+      var white = cs.backgroundColor !== 'rgba(0, 0, 0, 0)' && lum(cs.backgroundColor) > 0.7;
+      var sized = box.width >= 150 && box.height >= 80 && box.width <= innerWidth * 0.8 && box.height <= innerHeight * 0.8;
+      if (white && sized) { hidePanelAndBackdrop(node); break; }
+      node = node.parentElement;
+    }
     var sels = ['[role="dialog"]', '[class*="modal"]', '[class*="popup"]', '[class*="overlay"]', 'dialog'];
     for (var i = 0; i < sels.length; i++) {
       var els = document.querySelectorAll(sels[i]);
       for (var j = 0; j < els.length; j++) {
-        var box = els[j].getBoundingClientRect();
-        if (box.width < 120 || box.height < 80) continue;
-        els[j].style.display = 'none';
+        if (isModalLike(els[j])) { hidePanelAndBackdrop(els[j]); }
       }
     }
+    return hidden;
   })()`);
+  const hiddenCount = (await page.evaluate("window.__w2vHidden")) as number;
+  if (hiddenCount > 0) log({ stage: "capture.overlay_hidden", count: hiddenCount });
 }
 
 /**
