@@ -64,6 +64,33 @@ Docker daemon 崩溃重启后，`node-sqlite3-wasm` 残留的 `jobs.db.lock` 是
 `rmSync(path, {force:true})` 抛 `EISDIR`，stale-lock 恢复失效、接口全部 500。
 修复：`recursive: true` 同时兼容文件与目录两种形态。
 
+**13. 渲染中段的挂死，checkpoint 式超时管不到。**
+硬超时只在阶段边界检查（capture/analyze/…），宿主机内存耗尽时实测 Remotion 卡在
+内部 25% 停滞 20+ 分钟，job 永远停在 rendering。修复：`renderVideo/renderPoster`
+接 Remotion 的 `cancelSignal`，按"任务剩余预算"到点打断；预算见底时降并发重试
+直接跳过（30s 预算连跑两次渲染各 30s 即崩，白烧一遍）。
+
+**14. 进程重启后的孤儿任务会吞掉新提交。**
+队列是进程内存态，容器重启后非终态任务永远停在 rendering；更糟的是
+`findActiveJob` 会把同 URL 的新提交挂靠到这个永远不会跑的僵尸上（实测踩中）。
+修复：worker 模块加载时把所有非终态任务标记 failed（单进程架构下重启后
+非终态必然是孤儿）。注意恢复必须早于 POST handler 的 findActiveJob。
+
+**15. 站点弹窗会被拍进截图。**
+allbirds 的地区选择弹窗（"Where are we shipping to?"）是 Tailwind 组件：
+容器类名不含 modal/dialog 关键词、关闭钮是纯图标（无 aria-label），
+cookie 横幅的文本匹配规则全部落空。修复按视觉特征定位：视口中心向上找
+"白底 + 中等尺寸"面板 → 点面板内离右上角最近的按钮 → 仍可见就连同全屏
+fixed 遮罩一起 `display:none`。另外页面内 evaluate 一律用"赋值到 window
+再取回"的两步式——单步 IIFE 的返回值会丢（实测）。
+
+**16. Dockerfile 的层顺序决定增量构建速度。**
+bundle（~300s）和浏览器预热（~155s）原本排在 `COPY . .` 之后，任何业务代码
+改动都会让它们重跑。隔离后：`ensureBrowser` 只依赖 node_modules（永远缓存），
+bundle 只 COPY `remotion/`；业务代码改动的增量构建从 ~17 分钟降到 ~3 分钟。
+另发现 Next 14.2 里 `outputFileTracing` 必须放顶层——放 `experimental.` 会被
+静默忽略（构建时只报一条 warning），每次 build 都在做十几分钟的 traces 扫描。
+
 ## 时间与成本
 
 **总耗时约 4 小时**，其中约 1.5 小时消耗在环境排障（见"已知限制"第 1 条）。
@@ -133,6 +160,38 @@ Docker daemon 崩溃重启后，`node-sqlite3-wasm` 残留的 `jobs.db.lock` 是
 | **总耗时** | **334s（5.6 分钟）** |
 
 `verify` 同样 **9/9 passed**（配文 279 字符）。产物：video 3.9MB / poster 171KB / caption 281B。
+
+**M4 幂等与健壮性（生产容器实测）**：
+
+| 验证项 | 结果 |
+|---|---|
+| 10 分钟窗口内重复提交 | `reused:true`，立即返回已完成 jobId，不重复烧算力 |
+| 窗口外重复提交 | `reused:false`，创建新任务（符合规格） |
+| 渲染中段挂死 | `render.timeout_cancel` 到点打断，任务转 failed 而非永远 rendering |
+| 预算见底重试 | `render.retry_skipped`，不再白烧一遍必败渲染 |
+| 强杀后重启 | `worker.recovered interrupted:1`，孤儿任务自动转 failed，新提交不再被挂靠 |
+| 抓取整体降级（goto 双超时） | 降级链完整走通：og 元信息 → analyze → script → 成片（type-only） |
+| 页面弹窗 | 视觉定位 + 点关闭钮，allbirds 地区弹窗清除成功（hidden:0，未动用 CSS 兜底） |
+
+**allbirds.com（消费品牌，DTC）端到端**：
+
+| 阶段 | 耗时 |
+|---|---|
+| capture（3 张 4K 截图 + logo + hero 图） | 65.9s |
+| analyze | 9.0s |
+| script | 33.7s |
+| audio | 7.0s |
+| render（24s / 720 帧，含真实截图） | 270.4s |
+| package | 24.5s |
+| **总耗时** | **416s（6.9 分钟）** |
+
+`verify` **9/9 passed**（配文 268 字符）。抽帧目检：Hook 为真实产品摄影 +
+衬线标题（Playfair Display），feature 为真实商品网格截图，CTA 拿到真实 logo
+且 "Explore Allbirds" 行动号召不再与域名重复，地区弹窗已被清除。
+样例归档在 `samples/allbirds/`。
+
+注：宿主机被其他程序重度占用时渲染会显著变慢（同片 134s → 610s），
+本机 `.env` 验证期临时放宽 `MAX_JOB_MINUTES=20`，交付/服务器建议 8–10（规格硬上限 10 分钟）。
 
 capture 在镜像内是 136s、在验证容器里是 29.7s，差异来自 Playwright 首次冷启动
 与站点资源首次拉取；同一容器内第二次提交会明显更快。

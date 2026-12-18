@@ -93,7 +93,10 @@ docker exec website2video npx tsx scripts/verify.ts <jobId>
 | 站点 | 端到端 | verify | 产物 |
 |---|---|---|---|
 | linear.app（B2B SaaS） | 334s | 9/9 passed | video 3.9MB / poster 171KB / caption 279 字符 |
-| allbirds.com（消费品牌） | 见 NOTES.md | 见 NOTES.md | 见 NOTES.md |
+| allbirds.com（消费品牌） | 416s | 9/9 passed | video 6.6MB / poster 384KB / caption 268 字符 |
+
+同 URL 10 分钟内重复提交直接复用已完成任务（`reused:true`）；强杀容器重启后
+遗留任务自动转 failed，不会吞掉新提交。详见 NOTES.md 的 M4 验证表。
 
 > 从宿主机访问 `localhost:<port>` 若超时，先用 `docker exec` 在容器内验证——
 > 少数机器的安全策略会拦截宿主到 Docker 端口转发的本地回环连接；
