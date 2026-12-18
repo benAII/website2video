@@ -161,7 +161,13 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
         timeoutMs: renderBudgetMs(),
       });
     } catch (e) {
-      // 渲染超时/失败：降并发重试一次（规格里的降级链）
+      // 渲染超时/失败：降并发重试一次（规格里的降级链）。
+      // 但预算见底时重试必然二次失败（曾实测 30s 预算连跑两次渲染各 30s 即崩），直接抛原因
+      const budget = renderBudgetMs();
+      if (budget <= 150_000) {
+        log({ jobId, stage: "render.retry_skipped", reason: `remaining budget ${Math.round(budget / 1000)}s` });
+        throw e;
+      }
       log({ jobId, stage: "render.retry", error: errText(e).slice(0, 300) });
       updateJob(jobId, { stage: "rendering", progress: 55 });
       await renderVideo({
@@ -172,7 +178,7 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
         logoPath: profile.logoPath,
         outPath: videoPath,
         concurrency: 1,
-        timeoutMs: renderBudgetMs(),
+        timeoutMs: budget,
       });
       attempted1080 = true;
     }
