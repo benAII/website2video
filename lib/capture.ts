@@ -221,6 +221,25 @@ async function dismissCookieBanners(page: Page) {
       break;
     }
   }
+  // 地区选择/订阅类弹窗（Shopify 站常见，如 "Where are we shipping to?"）：
+  // 点通用关闭按钮 + Escape，否则弹窗会被拍进截图并一直出现在成片里
+  const closeSels = [
+    'button[aria-label*="close" i]',
+    '[aria-label*="dismiss" i]',
+    '[class*="modal"] [class*="close" i]',
+    '[class*="popup"] [class*="close" i]',
+    '[class*="dialog"] [class*="close" i]',
+  ];
+  for (const sel of closeSels) {
+    try {
+      await page.locator(sel).first().click({ timeout: 800 });
+      await page.waitForTimeout(300);
+    } catch {
+      // 没有匹配的关闭按钮就试下一个
+    }
+  }
+  await page.keyboard.press("Escape").catch(() => {});
+  await page.waitForTimeout(300);
 }
 
 /**
