@@ -59,14 +59,18 @@ export function formatCaption(c: Caption): string {
 
 const MAX_BODY = 280;
 
-/** 模型偶尔写超长：按整句取舍，保留能放下的句子，绝不切断词。 */
+/** 模型偶尔写超长或超句：先裁到 ≤3 句（规格），再按整句取舍，绝不切断词。 */
 function enforceLength(body: string): string {
   const flat = body.replace(/\s+/g, " ").trim();
-  if (flat.length <= MAX_BODY) return flat;
-
   const sentences = flat.split(/(?<=[.!?。！？])\s+/).filter((s) => s.length > 0);
+  // 规格要求 2–3 句：模型偶发写 4 句，确定性裁掉后面的（CTA/域名通常在末句，优先保留末句与首句）
+  const capped =
+    sentences.length > 3 ? [sentences[0], sentences[1], sentences[sentences.length - 1]].join(" ") : flat;
+  if (capped.length <= MAX_BODY) return capped;
+
+  const cappedSentences = capped.split(/(?<=[.!?。！？])\s+/).filter((s) => s.length > 0);
   let out = "";
-  for (const s of sentences) {
+  for (const s of cappedSentences) {
     const candidate = out ? `${out} ${s}` : s;
     if (candidate.length <= MAX_BODY) {
       out = candidate;
