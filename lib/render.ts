@@ -4,7 +4,7 @@ import { pathToFileURL } from "node:url";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { bundle } from "@remotion/bundler";
-import { renderMedia, renderStill, selectComposition } from "@remotion/renderer";
+import { makeCancelSignal, renderMedia, renderStill, selectComposition } from "@remotion/renderer";
 import { dataDir } from "./env";
 import type { SiteProfile, VideoScript } from "./schemas";
 import { log } from "./log";
@@ -174,6 +174,23 @@ function buildInputProps(
 
 // ---------- 渲染 ----------
 
+/**
+ * 超时保护：到点用 Remotion 的取消信号打断渲染/选帧，避免机器内存紧张时
+ * renderMedia 无限挂死占住串行队列（2026-12-18 实测：宿主内存耗尽时
+ * Remotion 内部 25% 停滞 20+ 分钟，checkpoint 式超时无法覆盖渲染中段）。
+ */
+function armCancelTimer(timeoutMs: number | undefined, label: string) {
+  const { cancelSignal, cancel } = makeCancelSignal();
+  const timer = setTimeout(() => {
+    log({ stage: "render.timeout_cancel", label, timeoutMs });
+    cancel();
+  }, timeoutMs ?? 6 * 60_000);
+  return {
+    cancelSignal,
+    done: () => clearTimeout(timer),
+  };
+}
+
 export async function renderVideo(opts: {
   jobId: string;
   profile: SiteProfile;
@@ -182,37 +199,45 @@ export async function renderVideo(opts: {
   logoPath?: string;
   outPath: string;
   concurrency?: number;
+  timeoutMs?: number;
 }): Promise<string> {
   const bundlePath = await bundleOnce(opts.jobId);
   const baseUrl = await ensureAssetServer();
   const inputProps = buildInputProps(opts.profile, opts.script, baseUrl, opts.audioPath, opts.logoPath);
   const started = Date.now();
 
-  const composition = await selectComposition({
-    serveUrl: bundlePath,
-    id: "LaunchVideo",
-    inputProps,
-    browserExecutable: browserExecutable(),
-    chromeMode: chromeMode(),
-  });
+  const cancel = armCancelTimer(opts.timeoutMs, `renderMedia:${opts.jobId}`);
+  try {
+    const composition = await selectComposition({
+      serveUrl: bundlePath,
+      id: "LaunchVideo",
+      inputProps,
+      browserExecutable: browserExecutable(),
+      chromeMode: chromeMode(),
+      cancelSignal: cancel.cancelSignal,
+    });
 
-  await renderMedia({
-    composition,
-    serveUrl: bundlePath,
-    codec: "h264",
-    audioCodec: "aac",
-    crf: 18,
-    concurrency: opts.concurrency ?? 2,
-    browserExecutable: browserExecutable(),
-    chromeMode: chromeMode(),
-    inputProps,
-    outputLocation: opts.outPath,
-    onProgress: ({ progress }) => {
-      if (Math.round(progress * 100) % 25 === 0) {
-        log({ jobId: opts.jobId, stage: "render.progress", pct: Math.round(progress * 100) });
-      }
-    },
-  });
+    await renderMedia({
+      composition,
+      serveUrl: bundlePath,
+      codec: "h264",
+      audioCodec: "aac",
+      crf: 18,
+      concurrency: opts.concurrency ?? 2,
+      browserExecutable: browserExecutable(),
+      chromeMode: chromeMode(),
+      inputProps,
+      outputLocation: opts.outPath,
+      cancelSignal: cancel.cancelSignal,
+      onProgress: ({ progress }) => {
+        if (Math.round(progress * 100) % 25 === 0) {
+          log({ jobId: opts.jobId, stage: "render.progress", pct: Math.round(progress * 100) });
+        }
+      },
+    });
+  } finally {
+    cancel.done();
+  }
 
   log({ jobId: opts.jobId, stage: "render.done", ms: Date.now() - started, out: opts.outPath });
   return opts.outPath;
@@ -226,16 +251,19 @@ export async function renderPoster(opts: {
   audioPath?: string;
   logoPath?: string;
   outPath: string;
+  timeoutMs?: number;
 }): Promise<string> {
   const bundlePath = await bundleOnce(opts.jobId);
   const baseUrl = await ensureAssetServer();
   const inputProps = buildInputProps(opts.profile, opts.script, baseUrl, opts.audioPath, opts.logoPath);
+  const cancel = armCancelTimer(opts.timeoutMs, `renderStill:${opts.jobId}`);
   const composition = await selectComposition({
     serveUrl: bundlePath,
     id: "LaunchVideo",
     inputProps,
     browserExecutable: browserExecutable(),
     chromeMode: chromeMode(),
+    cancelSignal: cancel.cancelSignal,
   });
 
   const candidates = opts.script.scenes.filter((s) => s.kind === "value" || s.kind === "proof");
@@ -248,15 +276,20 @@ export async function renderPoster(opts: {
   }
   frame = Math.max(0, Math.min(composition.durationInFrames - 1, frame));
 
-  await renderStill({
-    composition,
-    serveUrl: bundlePath,
-    frame,
-    inputProps,
-    browserExecutable: browserExecutable(),
-    chromeMode: chromeMode(),
-    output: opts.outPath,
-  });
+  try {
+    await renderStill({
+      composition,
+      serveUrl: bundlePath,
+      frame,
+      inputProps,
+      browserExecutable: browserExecutable(),
+      chromeMode: chromeMode(),
+      output: opts.outPath,
+      cancelSignal: cancel.cancelSignal,
+    });
+  } finally {
+    cancel.done();
+  }
   log({ jobId: opts.jobId, stage: "still.done", out: opts.outPath, frame });
   return opts.outPath;
 }

@@ -59,6 +59,11 @@ SQLite 文件 → "database is locked"。连接改挂 `globalThis`。另外 `nod
 `experimental.outputFileTracing: false` 关掉。另外 `build.log` 若留在项目根目录会被
 `COPY . .` 带进镜像，且它的内容变化会让后续所有层缓存失效，必须写进 `.dockerignore`。
 
+**12. 旁路锁可能是目录。**
+Docker daemon 崩溃重启后，`node-sqlite3-wasm` 残留的 `jobs.db.lock` 是一个**目录**，
+`rmSync(path, {force:true})` 抛 `EISDIR`，stale-lock 恢复失效、接口全部 500。
+修复：`recursive: true` 同时兼容文件与目录两种形态。
+
 ## 时间与成本
 
 **总耗时约 4 小时**，其中约 1.5 小时消耗在环境排障（见"已知限制"第 1 条）。

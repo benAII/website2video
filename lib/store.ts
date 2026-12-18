@@ -56,7 +56,7 @@ function initSchema(db: Database): void {
  * 多个 Database 实例同时打开同一文件会 "database is locked"。
  * 因此把连接挂到 globalThis，全进程只开一个。
  *
- * node-sqlite3-wasm 用旁路 .lock 文件做互斥，进程被强杀时会残留，
+ * node-sqlite3-wasm 用旁路 .lock 目录做互斥（mkdir/rmdir），进程被强杀时会残留，
  * 残留锁会让后续启动永久失败，这里检测到就打掉重连一次。
  */
 export function getDb(): Database {
@@ -74,7 +74,7 @@ export function getDb(): Database {
     } catch {
       // 关不掉也无所谓，下面重开
     }
-    fs.rmSync(`${dbPath()}.lock`, { force: true });
+    fs.rmSync(`${dbPath()}.lock`, { recursive: true, force: true });
     log({ stage: "store.stale_lock_cleared" });
     db = new Database(dbPath());
     initSchema(db);

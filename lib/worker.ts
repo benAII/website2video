@@ -15,6 +15,22 @@ import { addTiming, pruneJobs, updateJob } from "./store";
 
 const execFileAsync = promisify(execFile);
 
+/**
+ * Remotion 的浏览器故障抛的是 ws 的 ErrorEvent（不是 Error），
+ * String(e) 只会得到 "[object Object]"，这里把可读信息挖出来。
+ */
+function errText(e: unknown): string {
+  if (e instanceof Error) return e.message;
+  if (typeof e === "object" && e !== null) {
+    const o = e as { message?: unknown; error?: unknown; cause?: unknown };
+    for (const v of [o.message, o.error, o.cause]) {
+      if (typeof v === "string" && v) return v;
+      if (v instanceof Error) return v.message;
+    }
+  }
+  return String(e);
+}
+
 type QueueTask = { jobId: string; url: string };
 
 type QueueState = {
@@ -43,7 +59,7 @@ async function drain(): Promise<void> {
     while (q.tasks.length > 0) {
       const task = q.tasks.shift()!;
       await runOne(task).catch((e) => {
-        log({ jobId: task.jobId, stage: "worker.crash", error: e instanceof Error ? e.message : String(e) });
+        log({ jobId: task.jobId, stage: "worker.crash", error: errText(e) });
       });
     }
   } finally {
@@ -59,8 +75,11 @@ function fail(jobId: string, stage: string, message: string) {
 /**
  * 渲染并发：实测同一容器里 concurrency 3 比 2 慢 34%（内存压力下互相拖累，
  * 24s/720 帧从 461s 退化到 617s），所以默认保守取 2，只有小内存机器降到 1。
+ * 本机 4 核实测并发 2 每帧 6.97s、并发 1 每帧 1.74s（慢 4 倍），本地用 env 压到 1。
  */
 function renderConcurrency(): number {
+  const override = Number(process.env.RENDER_CONCURRENCY);
+  if (Number.isFinite(override) && override >= 1) return Math.floor(override);
   const gb = os.totalmem() / 1024 / 1024 / 1024;
   return gb < 2.5 ? 1 : 2;
 }
@@ -110,6 +129,8 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
     const videoPath = path.join(outDir, "video.mp4");
     const t5 = Date.now();
     let attempted1080 = true;
+    // 渲染中段的挂死由 Remotion 取消信号打断（checkpoint 只能管阶段边界）
+    const renderBudgetMs = () => Math.max(30_000, hardLimitMs - (Date.now() - started));
     try {
       await renderVideo({
         jobId,
@@ -119,10 +140,11 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
         logoPath: profile.logoPath,
         outPath: videoPath,
         concurrency: renderConcurrency(),
+        timeoutMs: renderBudgetMs(),
       });
     } catch (e) {
       // 渲染超时/失败：降并发重试一次（规格里的降级链）
-      log({ jobId, stage: "render.retry", error: e instanceof Error ? e.message.slice(0, 300) : String(e) });
+      log({ jobId, stage: "render.retry", error: errText(e).slice(0, 300) });
       updateJob(jobId, { stage: "rendering", progress: 55 });
       await renderVideo({
         jobId,
@@ -132,6 +154,7 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
         logoPath: profile.logoPath,
         outPath: videoPath,
         concurrency: 1,
+        timeoutMs: renderBudgetMs(),
       });
       attempted1080 = true;
     }
@@ -170,6 +193,7 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
       audioPath: audio.path,
       logoPath: profile.logoPath,
       outPath: posterPath,
+      timeoutMs: Math.min(120_000, renderBudgetMs()),
     });
 
     const caption = await buildCaption(profile, { tone: script.tone, jobId });
@@ -181,6 +205,6 @@ async function runOne({ jobId, url }: QueueTask): Promise<void> {
 
     pruneJobs(20);
   } catch (e) {
-    fail(jobId, "failed", e instanceof Error ? e.message : String(e));
+    fail(jobId, "failed", errText(e));
   }
 }
