@@ -151,6 +151,23 @@ export function findActiveJob(url: string): JobRow | null {
   return row ?? null;
 }
 
+/**
+ * 启动恢复：队列是进程内存态，进程重启后所有非终态任务都是孤儿——
+ * 不清理会永远停在 rendering，且 findActiveJob 会把同 URL 的新提交挂靠到
+ * 这个永远不会跑的僵尸上（2026-12-18 容器重启后实测踩中）。
+ * 只在 worker 模块加载时调用一次（必须早于 POST handler 的 findActiveJob），
+ * 不能放 getDb——每个 route bundle 的 getDb 都会跑，会误杀正在跑的任务。
+ */
+export function failInterruptedJobs(): number {
+  const d = getDb();
+  const r = d
+    .prepare(
+      `UPDATE jobs SET status='failed', stage='interrupted', error='interrupted by service restart', progress=0 WHERE status NOT IN ('done','failed')`
+    )
+    .run([]);
+  return Number(r.changes);
+}
+
 /** 队列只保留最近 N 条，旧的连同落盘目录一起清理。 */
 export function pruneJobs(keep = 20): string[] {
   const d = getDb();

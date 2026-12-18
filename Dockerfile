@@ -15,16 +15,20 @@ WORKDIR /app
 COPY package.json package-lock.json ./
 RUN npm ci
 
-COPY . .
-
 ENV NEXT_TELEMETRY_DISABLED=1
 
-# 构建期预打包 Remotion 组合，产物固定到 /app/.remotion-bundle（运行时不再 bundle）
-RUN npx tsx scripts/bundle.ts
-
-# 构建期预热 Remotion 的 headless shell，避免首个任务在运行时下载浏览器
-ENV REMOTION_BUNDLE_PATH=/app/.remotion-bundle
+# 预热 Remotion 的 headless shell：只依赖 node_modules，永远可缓存，
+# 避免首个任务在运行时下载浏览器（102MB）
 RUN node -e "require('@remotion/renderer').ensureBrowser().then((b) => console.log('browser ready', b.path))"
+
+# bundle 只依赖 remotion/ 目录：业务代码（lib/app）改动不重跑这步
+# （本机实测 bundle ~470s + 预热 ~155s，不隔离的话每次改代码都白等 10 分钟）
+COPY remotion/ ./remotion/
+COPY scripts/bundle.ts ./scripts/bundle.ts
+RUN npx tsx scripts/bundle.ts
+ENV REMOTION_BUNDLE_PATH=/app/.remotion-bundle
+
+COPY . .
 
 RUN npm run build
 

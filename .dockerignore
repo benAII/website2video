@@ -6,6 +6,7 @@ out
 .git
 data
 .remotion-bundle
+samples
 .env
 .env.local
 *.log

@@ -11,9 +11,27 @@ import { buildScript } from "./script";
 import { buildCaption } from "./caption";
 import { prepareAudio, ffmpegBin } from "./audio";
 import { renderVideo, renderPoster, probeVideo, assertVideoSpecs } from "./render";
-import { addTiming, pruneJobs, updateJob } from "./store";
+import { addTiming, pruneJobs, updateJob, failInterruptedJobs } from "./store";
 
 const execFileAsync = promisify(execFile);
+
+/**
+ * 模块加载即恢复孤儿任务（globalThis 防跨 route bundle 重复执行）。
+ * 必须早于 POST handler 的 findActiveJob——否则重启后第一次提交会被
+ * 挂靠到上次进程留下的僵尸任务上，客户端永远等不到结果。
+ */
+{
+  const g = globalThis as unknown as { __w2vRecovered?: boolean };
+  if (!g.__w2vRecovered) {
+    g.__w2vRecovered = true;
+    try {
+      const n = failInterruptedJobs();
+      if (n > 0) log({ stage: "worker.recovered", interrupted: n });
+    } catch {
+      // DB 未就绪等情况不阻塞模块加载
+    }
+  }
+}
 
 /**
  * Remotion 的浏览器故障抛的是 ws 的 ErrorEvent（不是 Error），
